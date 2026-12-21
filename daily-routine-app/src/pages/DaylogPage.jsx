@@ -166,18 +166,18 @@ function isWeekend(date) {
   return day === 0 || day === 6;
 }
 
-/** Pracovní den: ne víkend, ne pevný státní svátek (stejná sada jako kalendář). */
+/** Pracovní den: ne víkend, ne státní svátek (stejná sada jako kalendář). */
 function isWorkingDay(date = new Date()) {
   if (isWeekend(date)) return false;
-  if (isCzechFixedHoliday(date)) return false;
+  if (isCzechHoliday(date)) return false;
   return true;
 }
 
-/** Počet pracovních dnů od 1. dne měsíce do dneška včetně. */
-function countWorkingDaysThrough(now = new Date()) {
+/** Počet pracovních dnů od 1. dne měsíce do včerejška včetně (dnešek se ještě nečeká). */
+function countWorkingDaysBeforeToday(now = new Date()) {
   const year = now.getFullYear();
   const month = now.getMonth();
-  const lastDay = now.getDate();
+  const lastDay = now.getDate() - 1;
   let count = 0;
   for (let day = 1; day <= lastDay; day += 1) {
     const date = new Date(year, month, day);
@@ -186,15 +186,24 @@ function countWorkingDaysThrough(now = new Date()) {
   return count;
 }
 
+/** Součet všech zapsaných minut v měsíci (odškrtnuté i neodškrtnuté řádky). */
 function sumMonthSpentMinutes(items, now = new Date()) {
   const year = now.getFullYear();
   const month = now.getMonth();
   return (Array.isArray(items) ? items : []).reduce((acc, item) => {
-    // Monthly summary counts only confirmed (checked/green) rows.
-    if (!item?.completed) return acc;
     const createdAt = new Date(item?.createdAt);
     if (Number.isNaN(createdAt.getTime())) return acc;
     if (createdAt.getFullYear() !== year || createdAt.getMonth() !== month) return acc;
+    return acc + (item.spentMinutes != null ? item.spentMinutes : 0);
+  }, 0);
+}
+
+function sumDaySpentMinutes(items, now = new Date()) {
+  const dayStart = startOfLocalDay(now);
+  return (Array.isArray(items) ? items : []).reduce((acc, item) => {
+    const createdAt = new Date(item?.createdAt);
+    if (Number.isNaN(createdAt.getTime())) return acc;
+    if (startOfLocalDay(createdAt) !== dayStart) return acc;
     return acc + (item.spentMinutes != null ? item.spentMinutes : 0);
   }, 0);
 }
@@ -249,6 +258,40 @@ function isCzechFixedHoliday(date) {
   return fixed.has(key);
 }
 
+/** Velikonoční neděle (gregoriánský kalendář, anonymní algoritmus). */
+function easterSunday(year) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+/** Pevné svátky + Velký pátek a Velikonoční pondělí. */
+function isCzechHoliday(date) {
+  if (isCzechFixedHoliday(date)) return true;
+  const easter = easterSunday(date.getFullYear());
+  const dayStart = startOfLocalDay(date);
+  const goodFriday = new Date(easter);
+  goodFriday.setDate(easter.getDate() - 2);
+  const easterMonday = new Date(easter);
+  easterMonday.setDate(easter.getDate() + 1);
+  return (
+    dayStart === startOfLocalDay(goodFriday) ||
+    dayStart === startOfLocalDay(easterMonday)
+  );
+}
+
 function monthTitle(date) {
   return date.toLocaleDateString('cs-CZ', {
     month: 'long',
@@ -273,7 +316,7 @@ function buildMonthCalendar(baseDate, totalsMap) {
     const dayStart = startOfLocalDay(date);
     const weekday = date.getDay(); // 0..6
     const isWeekend = weekday === 0 || weekday === 6;
-    const isHoliday = isCzechFixedHoliday(date);
+    const isHoliday = isCzechHoliday(date);
     const workedMinutes = totalsMap.get(dayStart) || 0;
     cells.push({
       kind: 'day',
@@ -769,8 +812,13 @@ export default class DaylogPage extends Component {
     } = this.state;
     const items = this.items;
     const now = new Date();
-    const workingDaysSoFar = countWorkingDaysThrough(now);
-    const expectedMonthMinutes = workingDaysSoFar * DAYLOG_DAILY_LIMIT_MINUTES;
+    const workingDaysSoFar = countWorkingDaysBeforeToday(now);
+    // Dnesek zvysuje ocekavani jen o uz zapsany cas (max 8h), aby rano nesnizoval procento.
+    const todayExpectedMinutes = isWorkingDay(now)
+      ? Math.min(sumDaySpentMinutes(items, now), DAYLOG_DAILY_LIMIT_MINUTES)
+      : 0;
+    const expectedMonthMinutes =
+      workingDaysSoFar * DAYLOG_DAILY_LIMIT_MINUTES + todayExpectedMinutes;
     const actualMonthMinutes = sumMonthSpentMinutes(items, now);
     const monthDiffMinutes = actualMonthMinutes - expectedMonthMinutes;
     const monthPercent =
@@ -819,7 +867,8 @@ export default class DaylogPage extends Component {
             </span>
           </div>
           <div className="daylog-month-meta">
-            Jen odškrtnuté řádky · pracovní dny zatím: {workingDaysSoFar} · cíl{' '}
+            Všechny řádky s časem · pracovní dny do včerejška: {workingDaysSoFar}
+            {todayExpectedMinutes > 0 ? ' + dnešek' : ''} · cíl{' '}
             {formatMinutes(DAYLOG_DAILY_LIMIT_MINUTES)}
             /den ·{' '}
             {monthDiffMinutes === 0

@@ -1728,7 +1728,7 @@ a.daylog-issue-link {
   display: inline-block;
   font-weight: 700;
   color: #1e40af;
-  max-width: 6rem;
+  max-width: 10rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

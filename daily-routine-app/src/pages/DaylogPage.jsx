@@ -32,11 +32,33 @@ function shortUrlLabel(href, maxLen = 42) {
   }
 }
 
-/** GitLab/GitHub apod.: …/-/issues/2875 nebo …/issues/2875 → klikací text #2875 */
+/**
+ * Zkratka issue z URL:
+ * GitLab …/avcr-bc/-/work_items/163 → avcr-bc-163
+ * GitLab/GitHub …/repo/-/issues/2875 nebo …/repo/issues/12 → repo-2875 / repo-12
+ * Jira …/browse/FF-2106 → FF-2106
+ */
 function issueAnchorLabel(href) {
-  const matches = [...String(href).matchAll(/\/issues\/(\d+)/g)];
-  if (matches.length > 0) {
-    return `#${matches[matches.length - 1][1]}`;
+  try {
+    const path = new URL(href).pathname;
+
+    const jira = path.match(/\/browse\/([A-Za-z][A-Za-z0-9]+-\d+)\/?$/);
+    if (jira) return jira[1].toUpperCase();
+
+    const gitlab = path.match(
+      /\/([^/]+)\/-\/(?:work_items|issues)\/(\d+)\/?$/
+    );
+    if (gitlab) return `${gitlab[1]}-${gitlab[2]}`;
+
+    const github = path.match(/\/([^/]+)\/issues\/(\d+)\/?$/);
+    if (github) return `${github[1]}-${github[2]}`;
+
+    const numericIssues = [...path.matchAll(/\/issues\/(\d+)/g)];
+    if (numericIssues.length > 0) {
+      return `#${numericIssues[numericIssues.length - 1][1]}`;
+    }
+  } catch {
+    // nevalidní URL — spadne na obecný zkrácený label
   }
   return shortUrlLabel(href);
 }
